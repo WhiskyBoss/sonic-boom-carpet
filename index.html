@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>音爆地毯模擬 Sonic Boom Carpet</title>
+<style>
+:root{--bg:#0b1220;--card:#131e33;--ink:#e8eefb;--mut:#9db0d0;--acc:#ffb347;--acc2:#4cc9f0;--bad:#ff6b6b;--ok:#51e6a8;--line:#26365a}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,"Noto Sans TC",sans-serif;background:linear-gradient(180deg,#0b1220,#0e1830);color:var(--ink)}
+header{padding:20px 16px 8px;max-width:1100px;margin:auto}h1{margin:0;font-size:1.55rem}h1 span{color:var(--acc)}
+.sub{color:var(--mut);margin:.4rem 0 0;line-height:1.55}
+main{max-width:1100px;margin:auto;padding:12px 16px 24px;display:grid;gap:14px}
+@media(min-width:860px){main{grid-template-columns:340px 1fr}.wide{grid-column:1/-1}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.card h2{margin:0 0 10px;font-size:1.05rem;color:var(--acc2)}
+label{display:block;margin:14px 0 4px;color:var(--mut);font-size:.9rem}
+label b{float:right;color:var(--ink);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc)}
+canvas{width:100%;height:auto;display:block;background:#0a1526;border-radius:10px;border:1px solid var(--line)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.stat{background:#0d1830;border:1px solid var(--line);border-radius:10px;padding:10px}
+.stat .k{color:var(--mut);font-size:.78rem}.stat .v{font-size:1.25rem;font-weight:700;font-variant-numeric:tabular-nums}
+.stat .u{color:var(--mut);font-size:.8rem;font-weight:400}
+#verdict{font-size:1.05rem;font-weight:700;padding:12px;border-radius:10px;background:#0d1830;border:1px solid var(--line);line-height:1.6}
+p.note{color:var(--mut);line-height:1.65;font-size:.92rem}
+code{color:var(--acc)}
+footer{max-width:1100px;margin:auto;padding:0 16px 28px;color:var(--mut);font-size:.85rem;line-height:1.6}
+.legend{display:flex;gap:14px;flex-wrap:wrap;color:var(--mut);font-size:.85rem;margin-top:8px}
+.sw{display:inline-block;width:18px;height:3px;vertical-align:middle;margin-right:5px}
+</style>
+</head>
+<body>
+<header>
+<h1>✈️ 音爆地毯模擬 <span>Sonic Boom Carpet</span></h1>
+<p class="sub">超音速飛行時，馬赫錐的衝擊波向地面傳播，在航跡下方形成一條「音爆地毯」。大氣溫度隨高度遞減、音速隨之變慢，聲線會向低音速區折射（向上彎曲）；當馬赫數低於<strong>截止馬赫數（Mach cutoff）</strong>時，音爆根本到不了地面。本頁以分層大氣中的聲線追蹤（ray tracing）即時計算。</p>
+</header>
+<main>
+<section class="card">
+<h2>🎛️ 飛行與大氣參數</h2>
+<label>飛行馬赫數 M <b id="machVal"></b></label>
+<input type="range" id="mach" min="0.8" max="2.5" step="0.01" value="1.6">
+<label>飛行高度（km）<b id="altVal"></b></label>
+<input type="range" id="alt" min="1" max="18" step="0.1" value="12">
+<label>溫度偏差 ΔT（相對 ISA，°C）<b id="dtVal"></b></label>
+<input type="range" id="dt" min="-20" max="20" step="1" value="0">
+<label>側風（m/s，正值吹向右側）<b id="windVal"></b></label>
+<input type="range" id="wind" min="-20" max="20" step="1" value="0">
+<p class="note">物理模型：ISA 溫度剖面（對流層 −6.5 K/km，11 km 以上等溫 216.65 K）加均勻偏差 ΔT；音速 <code>c=√(γRT)</code>。聲線自馬赫錐面法線方向射出，水平慢度（slowness）分量在分層大氣中守恆（Snell 定律），逐層積分至地面或轉折點。過壓值為示意縮放估計。</p>
+</section>
+<section class="card">
+<h2>📐 聲線剖面（橫向–高度平面）</h2>
+<canvas id="rays" width="720" height="440"></canvas>
+<div class="legend"><span><i class="sw" style="background:#ffb347"></i>到達地面的聲線</span><span><i class="sw" style="background:#ff6b6b"></i>折射轉折、不到地面</span><span><i class="sw" style="background:#4cc9f0"></i>音爆地毯範圍</span></div>
+</section>
+<section class="card wide">
+<div id="verdict"></div>
+<div class="grid" style="margin-top:12px">
+<div class="stat"><div class="k">馬赫角 μ = asin(1/M)</div><div class="v" id="muOut">–</div></div>
+<div class="stat"><div class="k">截止馬赫數 c地面/c高度</div><div class="v" id="cutOut">–</div></div>
+<div class="stat"><div class="k">音爆地毯寬度</div><div class="v" id="widthOut">–</div></div>
+<div class="stat"><div class="k">地毯中心側向偏移（側風）</div><div class="v" id="shiftOut">–</div></div>
+<div class="stat"><div class="k">正下方聲線傳播時間</div><div class="v" id="timeOut">–</div></div>
+<div class="stat"><div class="k">地面過壓 Δp（示意估計）</div><div class="v" id="dpOut">–</div></div>
+<div class="stat"><div class="k">高度處音速 / 地面音速</div><div class="v" id="cOut">–</div></div>
+<div class="stat"><div class="k">真空速</div><div class="v" id="tasOut">–</div></div>
+</div>
+</section>
+<section class="card wide">
+<h2>🗺️ 俯視：音爆地毯（航跡方向 →）</h2>
+<canvas id="top" width="720" height="220"></canvas>
+<p class="note">地毯邊緣是聲線的焦散（caustic）位置：邊緣附近聲線聚集，過壓可能局部增強；地毯之外聽不到音爆。把馬赫數降到截止值以下（例如 12 km 高度約 M&lt;1.15），所有聲線都會在到達地面前向上折射轉折——這正是低音爆超音速客機利用的「Mach cutoff」飛行方式。側風會把整條地毯吹偏。</p>
+</section>
+</main>
+<footer>免責聲明：本網站為非營利教育用途。聲線追蹤採幾何聲學與分層大氣近似，未計入非線性波形陡化、紊流散射、地形與建築反射；過壓為示意／教學模型估計，不可作為飛行規劃、噪音評估或法規依據。</footer>
+<script>
+(function(){
+"use strict";
+var GAMMA=1.4,R=287.05;
+function clamp(v,a,b){return Math.min(b,Math.max(a,v));}
+function tempAt(zM,dT){ // ISA + uniform offset, K
+  zM=clamp(zM,0,30000); dT=dT||0;
+  var t=zM<=11000?288.15-0.0065*zM:216.65;
+  return t+dT;
+}
+function soundSpeed(tempK){return Math.sqrt(GAMMA*R*tempK);}
+function machAngleDeg(M){return M>1?Math.asin(1/M)*180/Math.PI:null;}
+function cutoffMach(altM,dT){
+  return soundSpeed(tempAt(0,dT))/soundSpeed(tempAt(altM,dT));
+}
+// Ray emitted normal to Mach cone at azimuth psi (deg, 0 = straight down,
+// measured in the plane transverse to flight). Horizontal slowness conserved:
+// sx = (1/M)/c_h (forward), sy = sqrt(1-1/M^2) sin(psi)/c_h (lateral).
+// Vertical slowness sz(z) = -sqrt(1/c(z)^2 - sx^2 - sy^2); ray turns where
+// the radicand vanishes. Ground offsets integrate dy = sy/|sz| dz etc.
+function traceRay(M,altM,psiDeg,opts){
+  opts=opts||{}; var dT=opts.dT||0, wind=opts.wind||0;
+  if(M<=1)return{reachesGround:false,reason:"subsonic",points:[]};
+  var ch=opts.uniformC||soundSpeed(tempAt(altM,dT));
+  var psi=psiDeg*Math.PI/180;
+  var fwd=1/M, trans=Math.sqrt(1-1/(M*M));
+  var sx=fwd/ch, sy=trans*Math.sin(psi)/ch;
+  var ph2=sx*sx+sy*sy;
+  function cAt(z){return opts.uniformC||soundSpeed(tempAt(z,dT));}
+  function inv(z){var c=cAt(z);return 1/(c*c)-ph2;}
+  // turning altitude: highest z where inv<=0 scanning down from altM
+  var N=opts.steps||600, dz=altM/N;
+  var x=0,y=0,t=0,points=[{x:0,y:0,z:altM}],turningAlt=null;
+  for(var i=0;i<N;i++){
+    var zTop=altM-i*dz, zMid=zTop-dz/2, q=inv(zMid);
+    if(q<=0){ // refine turning point by bisection between zTop and zMid-dz/2
+      var lo=zMid-dz/2,hi=zTop;
+      for(var k=0;k<40;k++){var mid=(lo+hi)/2;if(inv(mid)<=0)lo=mid;else hi=mid;}
+      turningAlt=(lo+hi)/2;
+      points.push({x:x,y:y,z:turningAlt});
+      return{reachesGround:false,turningAlt:turningAlt,x:x,y:y,time:t,points:points};
+    }
+    var sz=Math.sqrt(q); // |vertical slowness|
+    x+=sx/sz*dz; y+=sy/sz*dz;
+    t+=dz/(cAt(zMid)*cAt(zMid)*sz); // dz / |vertical group velocity|, v_z=c^2*sz
+    if(i%Math.max(1,Math.floor(N/60))===0||i===N-1)points.push({x:x,y:y,z:zTop-dz});
+  }
+  return{reachesGround:true,turningAlt:null,xGround:x,yGround:y+wind*t,
+    yNoWind:y,time:t,points:points};
+}
+// Carpet: scan azimuth, half-width = max |y| of rays reaching the ground.
+function carpet(M,altM,opts){
+  opts=opts||{};
+  var cut=cutoffMach(altM,opts.dT||0);
+  if(M<=1)return{reaches:false,subsonic:true,cutoffMach:cut,width:0,halfWidth:0};
+  var best=null,bestPsi=0,scan=opts.scan||90;
+  for(var i=0;i<=scan;i++){
+    var psi=89*i/scan;
+    var r=traceRay(M,altM,psi,{dT:opts.dT,wind:0,steps:opts.steps||300});
+    if(r.reachesGround&&(!best||Math.abs(r.yNoWind)>Math.abs(best.yNoWind))){
+      best=r;bestPsi=psi;
+    }
+  }
+  if(!best)return{reaches:false,cutoffMach:cut,width:0,halfWidth:0,edgePsi:null};
+  var center=traceRay(M,altM,0,{dT:opts.dT,wind:opts.wind||0,steps:opts.steps||300});
+  var shift=center.reachesGround?center.yGround-center.yNoWind:0;
+  return{reaches:true,cutoffMach:cut,halfWidth:Math.abs(best.yNoWind),
+    width:2*Math.abs(best.yNoWind),edgePsi:bestPsi,shift:shift,
+    centerTime:center.time,centerX:center.xGround};
+}
+// Indicative overpressure scaling (teaching model): grows with Mach,
+// decays with altitude roughly as h^-3/4. Reference ~90 Pa at M=1.6, 12 km.
+function overpressure(M,altM){
+  if(M<=1)return 0;
+  return 90*Math.pow(Math.max(0,M*M-1)/1.56,0.5)*Math.pow(12000/Math.max(1000,altM),0.75);
+}
+var state={M:1.6,altKm:12,dT:0,wind:0,result:null};
+function $(id){return document.getElementById(id);}
+function fmt(v,d){return v==null||!isFinite(v)?"–":v.toFixed(d);}
+function ctxOf(id){var c=$(id);if(!c)return null;try{return c.getContext("2d");}catch(e){return null;}}
+function drawRays(){
+  var cv=$("rays"),g=ctxOf("rays");if(!g)return;
+  var W=cv.width,H=cv.height;g.clearRect(0,0,W,H);
+  var altM=state.altKm*1000;
+  var res=state.result;
+  var yMax=Math.max(6000,(res&&res.halfWidth||0)*1.25);
+  var padL=46,padR=14,padT=18,padB=30;
+  function X(y){return padL+(y+yMax)/(2*yMax)*(W-padL-padR);}
+  function Y(z){return padT+(1-z/(altM*1.08))*(H-padT-padB);}
+  // temperature-gradient backdrop bands
+  for(var i=0;i<24;i++){var z0=altM*1.08*i/24;
+    var warm=clamp((tempAt(z0,state.dT)-216)/72,0,1);
+    g.fillStyle="rgba(255,"+Math.round(120+80*(1-warm))+","+"60,"+(0.03+0.10*warm)+")";
+    g.fillRect(padL,Y(z0+altM*1.08/24),W-padL-padR,Y(z0)-Y(z0+altM*1.08/24)+1);}
+  // grid + labels
+  g.strokeStyle="#26365a";g.fillStyle="#9db0d0";g.font="11px system-ui";g.lineWidth=1;
+  for(var km=0;km<=state.altKm;km+=Math.max(2,Math.round(state.altKm/4))){
+    g.beginPath();g.moveTo(padL,Y(km*1000));g.lineTo(W-padR,Y(km*1000));g.stroke();
+    g.fillText(km+" km",6,Y(km*1000)+4);}
+  // ground + carpet band
+  g.fillStyle="#1d3a24";g.fillRect(padL,Y(0),W-padL-padR,padB-6);
+  if(res&&res.reaches){
+    g.fillStyle="rgba(76,201,240,.85)";
+    g.fillRect(X(-res.halfWidth+res.shift),Y(0)-4,X(res.halfWidth+res.shift)-X(-res.halfWidth+res.shift),5);
+  }
+  g.fillStyle="#9db0d0";g.fillText("地面",padL+4,H-8);
+  g.fillText("橫向距離 →",W-90,H-8);
+  // rays
+  if(state.M>1){
+    for(var psi=-80;psi<=80;psi+=8){
+      var r=traceRay(state.M,altM,psi,{dT:state.dT,steps:400});
+      g.strokeStyle=r.reachesGround?"rgba(255,179,71,.75)":"rgba(255,107,107,.8)";
+      g.lineWidth=1.4;g.beginPath();
+      r.points.forEach(function(p,j){
+        var px=X(p.y+(r.reachesGround?state.wind*r.time*(1-p.z/altM):0)),py=Y(p.z);
+        if(j===0)g.moveTo(px,py);else g.lineTo(px,py);});
+      g.stroke();
+      if(!r.reachesGround&&r.turningAlt!=null){ // reflected stub curving back up
+        var last=r.points[r.points.length-1];
+        g.beginPath();g.moveTo(X(last.y),Y(last.z));
+        g.quadraticCurveTo(X(last.y*1.06),Y(last.z+altM*0.03),X(last.y*1.12),Y(last.z+altM*0.10));
+        g.stroke();}
+    }
+  }
+  // aircraft
+  g.fillStyle="#e8eefb";g.font="20px system-ui";g.textAlign="center";
+  g.fillText("✈",X(0),Y(altM)-6);g.textAlign="left";
+}
+function drawTop(){
+  var cv=$("top"),g=ctxOf("top");if(!g)return;
+  var W=cv.width,H=cv.height;g.clearRect(0,0,W,H);
+  var res=state.result;
+  g.fillStyle="#0d2a1a";g.fillRect(0,0,W,H);
+  g.strokeStyle="rgba(255,255,255,.08)";
+  for(var x=0;x<W;x+=48){g.beginPath();g.moveTo(x,0);g.lineTo(x,H);g.stroke();}
+  for(var y=0;y<H;y+=36){g.beginPath();g.moveTo(0,y);g.lineTo(W,y);g.stroke();}
+  var midY=H/2;
+  g.strokeStyle="#e8eefb";g.setLineDash([8,6]);g.beginPath();
+  g.moveTo(0,midY);g.lineTo(W,midY);g.stroke();g.setLineDash([]);
+  if(res&&res.reaches){
+    var scale=(H*0.42)/Math.max(1000,res.halfWidth);
+    var hh=res.halfWidth*scale, sh=clamp(res.shift*scale,-H*0.3,H*0.3);
+    var grad=g.createLinearGradient(0,midY+sh-hh,0,midY+sh+hh);
+    grad.addColorStop(0,"rgba(76,201,240,0)");
+    grad.addColorStop(0.5,"rgba(76,201,240,.55)");
+    grad.addColorStop(1,"rgba(76,201,240,0)");
+    g.fillStyle=grad;g.fillRect(0,midY+sh-hh,W,2*hh);
+    g.fillStyle="#4cc9f0";g.font="13px system-ui";
+    g.fillText("音爆地毯寬 "+(res.width/1000).toFixed(1)+" km",14,22);
+  }else{
+    g.fillStyle="#51e6a8";g.font="15px system-ui";
+    g.fillText(state.M<=1?"次音速：沒有音爆":"Mach cutoff：音爆不到地面 ✓",14,26);
+  }
+  g.fillStyle="#e8eefb";g.font="20px system-ui";g.fillText("✈ →",W-70,midY-10);
+  g.fillStyle="#9db0d0";g.font="11px system-ui";g.fillText("航跡（虛線）",14,H-10);
+}
+function update(){
+  state.M=parseFloat($("mach").value);state.altKm=parseFloat($("alt").value);
+  state.dT=parseFloat($("dt").value);state.wind=parseFloat($("wind").value);
+  $("machVal").textContent="M "+state.M.toFixed(2);
+  $("altVal").textContent=state.altKm.toFixed(1)+" km";
+  $("dtVal").textContent=(state.dT>0?"+":"")+state.dT+" °C";
+  $("windVal").textContent=state.wind+" m/s";
+  var altM=state.altKm*1000;
+  var res=carpet(state.M,altM,{dT:state.dT,wind:state.wind});
+  state.result=res;
+  var mu=machAngleDeg(state.M);
+  $("muOut").innerHTML=mu==null?"—（次音速）":fmt(mu,1)+' <span class="u">°</span>';
+  $("cutOut").textContent=fmt(res.cutoffMach,3);
+  $("widthOut").innerHTML=res.reaches?fmt(res.width/1000,1)+' <span class="u">km</span>':"0 km";
+  $("shiftOut").innerHTML=res.reaches?fmt(res.shift,0)+' <span class="u">m</span>':"–";
+  $("timeOut").innerHTML=res.reaches?fmt(res.centerTime,1)+' <span class="u">s</span>':"–";
+  $("dpOut").innerHTML=res.reaches?fmt(overpressure(state.M,altM),0)+' <span class="u">Pa</span>':"0 Pa";
+  $("cOut").innerHTML=fmt(soundSpeed(tempAt(altM,state.dT)),0)+" / "+fmt(soundSpeed(tempAt(0,state.dT)),0)+' <span class="u">m/s</span>';
+  $("tasOut").innerHTML=fmt(state.M*soundSpeed(tempAt(altM,state.dT))*3.6,0)+' <span class="u">km/h</span>';
+  var v=$("verdict");
+  if(state.M<=1)v.innerHTML="🟢 次音速飛行：不形成馬赫錐，沒有音爆。";
+  else if(!res.reaches)v.innerHTML="🟢 <b>Mach cutoff</b>：M "+state.M.toFixed(2)+" 低於截止馬赫數 "+res.cutoffMach.toFixed(3)+"，聲線被溫度梯度向上折射，音爆不到地面（地面可能只聽到微弱隆隆聲）。";
+  else v.innerHTML="🔴 音爆到達地面：地毯寬約 <b>"+(res.width/1000).toFixed(1)+" km</b>，邊緣聲線方位角約 "+res.edgePsi.toFixed(0)+"°，正下方過壓示意約 "+overpressure(state.M,altM).toFixed(0)+" Pa。";
+  drawRays();drawTop();
+  return res;
+}
+["mach","alt","dt","wind"].forEach(function(id){$(id).addEventListener("input",update);});
+window.__app={tempAt:tempAt,soundSpeed:soundSpeed,machAngleDeg:machAngleDeg,
+  cutoffMach:cutoffMach,traceRay:traceRay,carpet:carpet,overpressure:overpressure,
+  state:state,update:update};
+update();
+})();
+</script>
+</body>
+</html>
